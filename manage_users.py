@@ -1,17 +1,17 @@
 """CLI tool to manage users for the Catalan Lecture Processor.
 
 Usage:
-    python manage_users.py add <username> <display_name> --password <password>
+    python manage_users.py add <username> <display_name>
     python manage_users.py remove <username>
     python manage_users.py list
-    python manage_users.py reset <username> --password <new_password>
+    python manage_users.py reset <username>
 
 Examples:
-    python manage_users.py add joana.buisel "Joana Buisel" --password abc123
-    python manage_users.py add marc.garcia "Marc Garcia" --password xyz789
+    python manage_users.py add joana.buisel "Joana Buisel"
+    python manage_users.py add marc.garcia "Marc Garcia"
     python manage_users.py list
     python manage_users.py remove joana.buisel
-    python manage_users.py reset joana.buisel --password newpass456
+    python manage_users.py reset joana.buisel
 """
 
 import argparse
@@ -31,7 +31,7 @@ from core.auth import (
 
 
 def cmd_add(args):
-    password = args.password or getpass.getpass(f"Password for {args.username}: ")
+    password = getpass.getpass(f"Password for {args.username}: ")
     try:
         if add_user(args.username, password, args.name):
             print(f"  Created user: {args.username} ({args.name})")
@@ -72,7 +72,7 @@ def cmd_list(args):
 
 
 def cmd_reset(args):
-    password = args.password or getpass.getpass(f"New password for {args.username}: ")
+    password = getpass.getpass(f"New password for {args.username}: ")
     try:
         if reset_password(args.username, password):
             print(f"  Password reset for: {args.username}")
@@ -94,7 +94,6 @@ def main():
     p_add = sub.add_parser("add", help="Add a new user")
     p_add.add_argument("username", help="Login username (e.g. joana.buisel)")
     p_add.add_argument("name", help="Display name (e.g. 'Joana Buisel')")
-    p_add.add_argument("--password", "-p", help="Password (prompted if omitted)")
     p_add.set_defaults(func=cmd_add)
 
     # remove
@@ -109,7 +108,6 @@ def main():
     # reset
     p_reset = sub.add_parser("reset", help="Reset a user's password")
     p_reset.add_argument("username")
-    p_reset.add_argument("--password", "-p", help="New password (prompted if omitted)")
     p_reset.set_defaults(func=cmd_reset)
 
     args = parser.parse_args()

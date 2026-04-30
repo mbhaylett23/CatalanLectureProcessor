@@ -1,3 +1,7 @@
+﻿# OBSOLETE - Historical Only
+
+This document predates the IQS security remediation work and is not approved deployment guidance. Use IQS_HOSTING.md and IQS_IT_RUNBOOK.md for current IQS hosting work.
+
 # Catalan Lecture Processor - Student Guide
 
 ## What is this?
@@ -86,11 +90,11 @@ Imagine Google lets you borrow one of their powerful computers for free. That's 
 1. Open your web browser (Chrome, Safari, Firefox - any will work)
 2. Go to [colab.research.google.com](https://colab.research.google.com)
 3. Sign in with your Google account
-4. Click **File** → **Upload notebook**
+4. Click **File** â†’ **Upload notebook**
 5. Select the file `lecture_processor.ipynb` from this project's `colab/` folder
-6. At the top, click **Runtime** → **Change runtime type**
+6. At the top, click **Runtime** â†’ **Change runtime type**
 7. Select **T4 GPU** from the dropdown and click **Save**
-8. Click **Runtime** → **Run all**
+8. Click **Runtime** â†’ **Run all**
 9. Wait 2-3 minutes. You'll see text scrolling as it sets things up.
 10. At the very bottom, a **link** will appear that looks like `https://xxxxx.gradio.live`
 11. **Click that link** (or copy it to your phone!)
@@ -271,3 +275,4 @@ A: Not at all for the Colab option. Just follow the steps above - it's all click
 | **PowerPoint (.pptx)** | A presentation file format. Can be opened in Microsoft PowerPoint, Google Slides, or Apple Keynote. |
 | **Transcription** | Converting spoken words into written text. |
 | **Filler words** | The "umm", "ehh", "so basically" sounds people make when speaking. Not useful in written text. |
+

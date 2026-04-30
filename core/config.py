@@ -1,5 +1,7 @@
 """Central configuration for the Catalan Lecture Processor."""
 
+import os
+
 # ── Model identifiers ─────────────────────────────────────────────────────────
 
 # Whisper models
@@ -10,6 +12,23 @@ WHISPER_FASTER_FALLBACK = "Systran/faster-whisper-large-v3"
 # Translation
 NLLB_MODEL = "facebook/nllb-200-distilled-600M"
 GEMINI_MODEL = "gemini-2.0-flash"
+
+MODEL_REVISIONS = {
+    WHISPER_HF_MODEL: "6e07d3a073b793fbbde227c11bc25d4bfb45e316",
+    WHISPER_FASTER_MODEL: "917dc2d69186d352bd179e15c60260778032a823",
+    WHISPER_FASTER_FALLBACK: "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    NLLB_MODEL: "f8d333a098d19b4fd9a8b18f94170487ad3f821d",
+}
+
+
+def get_model_revision(model_id: str) -> str:
+    """Return the pinned Hugging Face revision for a configured model."""
+    try:
+        return MODEL_REVISIONS[model_id]
+    except KeyError as exc:
+        raise KeyError(
+            f"No pinned model revision configured for {model_id!r}"
+        ) from exc
 
 # ── Language codes (NLLB FLORES-200 format) ────────────────────────────────────
 
@@ -101,6 +120,8 @@ OLLAMA_MODEL = "llama3.2:3b"
 # ── Audio settings ─────────────────────────────────────────────────────────────
 
 SUPPORTED_AUDIO_FORMATS = [".m4a", ".mp3", ".wav", ".ogg", ".webm", ".flac"]
+MAX_AUDIO_FILE_SIZE_MB = int(os.environ.get("MAX_AUDIO_FILE_SIZE_MB", "250"))
+MAX_AUDIO_DURATION_MINUTES = int(os.environ.get("MAX_AUDIO_DURATION_MINUTES", "180"))
 
 # ── Whisper transcription settings ─────────────────────────────────────────────
 

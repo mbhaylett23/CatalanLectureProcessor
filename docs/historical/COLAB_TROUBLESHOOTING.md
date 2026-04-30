@@ -1,6 +1,10 @@
+﻿# OBSOLETE - Historical Only
+
+This document predates the IQS security remediation work and is not approved deployment guidance. Use IQS_HOSTING.md and IQS_IT_RUNBOOK.md for current IQS hosting work.
+
 # Google Colab Troubleshooting Guide
 
-> **Tip:** If you're having trouble with cells not running in order, try the **simplified notebook** (`lecture_processor_simple.ipynb`) — it has just ONE cell to run, so there's nothing to get out of order.
+> **Tip:** If you're having trouble with cells not running in order, try the **simplified notebook** (`lecture_processor_simple.ipynb`) â€” it has just ONE cell to run, so there's nothing to get out of order.
 
 ## Problem: "I can't see the link at the bottom"
 
@@ -116,7 +120,7 @@ This only affects the summarization step (optional). The app still works without
 
 ### Solution 10: "NameError: name 'LectureProcessor' is not defined"
 
-This error means the final cell (Cell 11) ran before the earlier cells that define the processing classes. Each cell builds on the previous ones — Cell 11 needs Cells 4–10 to have already run.
+This error means the final cell (Cell 11) ran before the earlier cells that define the processing classes. Each cell builds on the previous ones â€” Cell 11 needs Cells 4â€“10 to have already run.
 
 **Common causes:**
 - You clicked directly on the last cell and pressed Shift+Enter, without running earlier cells first
@@ -125,17 +129,17 @@ This error means the final cell (Cell 11) ran before the earlier cells that defi
 
 **Fix:**
 1. Click **Runtime > Run all** to run every cell from the beginning
-2. Wait for each cell to finish — you should see `"Configuration loaded!"`, `"Transcriber ready"`, `"TextCleaner ready"`, `"Translator ready"`, `"Summarizer ready"`, `"SlideGenerator ready"`, and `"LectureProcessor ready"` printed in Cells 4–10
+2. Wait for each cell to finish â€” you should see `"Configuration loaded!"`, `"Transcriber ready"`, `"TextCleaner ready"`, `"Translator ready"`, `"Summarizer ready"`, `"SlideGenerator ready"`, and `"LectureProcessor ready"` printed in Cells 4â€“10
 3. If any cell shows a red error, fix that first (see the other solutions above)
 4. Only after all cells show green checkmarks should the last cell work
 
-**Quick verification:** Scroll through Cells 4–10. Each should show a short confirmation message (e.g., `"Translator ready"`). If any cell is blank or shows an error, that's the cell you need to run first.
+**Quick verification:** Scroll through Cells 4â€“10. Each should show a short confirmation message (e.g., `"Translator ready"`). If any cell is blank or shows an error, that's the cell you need to run first.
 
 ---
 
 ### Solution 11: Translation output is gibberish / repeated words
 
-If the translation tab shows repeated words like "yo yo yo", "i i i", "por por por" — this is a known NLLB model hallucination issue.
+If the translation tab shows repeated words like "yo yo yo", "i i i", "por por por" â€” this is a known NLLB model hallucination issue.
 
 **This has been fixed in the latest version of the notebook.** If you're seeing this:
 
@@ -161,3 +165,4 @@ If the translation tab shows repeated words like "yo yo yo", "i i i", "por por p
 5. Is there a red error on any cell? (screenshot it)
 
 If you've checked all of these, screenshot the **last cell's output** and send it to your instructor.
+

@@ -15,6 +15,7 @@ from core.config import (
     LLM_CHUNK_MAX_WORDS,
 )
 from core.genai import get_genai_client, has_google_genai_api_key
+from core.security import is_iqs_mode
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,15 @@ class Summarizer:
         self._resolved_backend = None
 
     def _detect_available_backend(self, api_key: str | None = None) -> str:
+        if is_iqs_mode():
+            try:
+                resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
+                if resp.status_code == 200:
+                    return "ollama"
+            except (requests.ConnectionError, requests.Timeout):
+                pass
+            return "none"
+
         if api_key:
             return "gemini"
 
@@ -61,6 +71,9 @@ class Summarizer:
         return "none"
 
     def _get_backend(self, api_key: str | None = None) -> str:
+        if is_iqs_mode() and self._backend in {"gemini", "hf_inference"}:
+            logger.warning("Cloud LLM backend %s is disabled in IQS mode", self._backend)
+            return self._detect_available_backend()
         if self._backend != "auto":
             return self._backend
         if api_key:
@@ -95,6 +108,8 @@ class Summarizer:
         return resp.json().get("response", "").strip()
 
     def _call_gemini(self, prompt: str, api_key: str | None = None) -> str:
+        if is_iqs_mode():
+            raise RuntimeError("Gemini summarization is disabled in IQS mode.")
         client = get_genai_client(api_key)
         response = client.models.generate_content(
             model=GEMINI_MODEL, contents=prompt
@@ -102,6 +117,8 @@ class Summarizer:
         return response.text.strip()
 
     def _call_hf_inference(self, prompt: str) -> str:
+        if is_iqs_mode():
+            raise RuntimeError("Hugging Face summarization is disabled in IQS mode.")
         from huggingface_hub import InferenceClient
 
         client = InferenceClient(token=os.environ.get("HF_TOKEN"))

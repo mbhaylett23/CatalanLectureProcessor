@@ -11,8 +11,10 @@ from core.config import (
     NLLB_MODEL,
     TRANSLATION_CHUNK_MAX_WORDS,
     TRANSLATION_PROMPT,
+    get_model_revision,
 )
 from core.genai import get_genai_client, has_google_genai_api_key
+from core.security import is_iqs_mode
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +96,15 @@ class NLLBTranslator:
         from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
         logger.info("Loading translation model: %s on %s", self._model_id, self._device)
-        self._tokenizer = AutoTokenizer.from_pretrained(self._model_id)
-        self._model = AutoModelForSeq2SeqLM.from_pretrained(self._model_id)
+        revision = get_model_revision(self._model_id)
+        self._tokenizer = AutoTokenizer.from_pretrained(
+            self._model_id,
+            revision=revision,
+        )
+        self._model = AutoModelForSeq2SeqLM.from_pretrained(
+            self._model_id,
+            revision=revision,
+        )
         if self._device == "cuda":
             self._model = self._model.half().to("cuda")
         else:
@@ -229,6 +238,8 @@ class GeminiTranslator:
         self._api_key = None
 
     def _get_client(self, api_key: str | None = None):
+        if is_iqs_mode():
+            raise RuntimeError("Gemini translation is disabled in IQS mode.")
         if self._client is None or self._api_key != api_key:
             self._client = get_genai_client(api_key)
             self._api_key = api_key
@@ -315,6 +326,8 @@ class Translator:
         self._gemini = GeminiTranslator()
 
     def _should_use_gemini(self, api_key: str | None = None) -> bool:
+        if is_iqs_mode():
+            return False
         return has_google_genai_api_key(api_key)
 
     def _ensure_loaded(self, api_key: str | None = None):

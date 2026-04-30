@@ -15,6 +15,7 @@ from core.config import (
     LLM_CHUNK_MAX_WORDS,
 )
 from core.genai import get_genai_client, has_google_genai_api_key
+from core.security import is_iqs_mode
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,17 @@ class TextCleaner:
 
     def _detect_available_backend(self, api_key: str | None = None) -> str:
         """Probe which LLM backends are available."""
+        if is_iqs_mode():
+            try:
+                resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
+                if resp.status_code == 200:
+                    logger.info("LLM backend: Ollama detected for IQS local mode")
+                    return "ollama"
+            except (requests.ConnectionError, requests.Timeout):
+                pass
+            logger.info("LLM backend: IQS mode uses regex-only cleanup")
+            return "none"
+
         if api_key:
             logger.info("LLM backend: using provided Google GenAI API key")
             return "gemini"
@@ -102,6 +114,9 @@ class TextCleaner:
         return "none"
 
     def _get_backend(self, api_key: str | None = None) -> str:
+        if is_iqs_mode() and self._backend in {"gemini", "hf_inference"}:
+            logger.warning("Cloud LLM backend %s is disabled in IQS mode", self._backend)
+            return self._detect_available_backend()
         if self._backend != "auto":
             return self._backend
         if api_key:
@@ -131,6 +146,8 @@ class TextCleaner:
 
     def _call_gemini(self, prompt: str, api_key: str | None = None) -> str:
         """Call Google Gemini free API."""
+        if is_iqs_mode():
+            raise RuntimeError("Gemini cleanup is disabled in IQS mode.")
         client = get_genai_client(api_key)
         response = client.models.generate_content(
             model=GEMINI_MODEL, contents=prompt
@@ -139,6 +156,8 @@ class TextCleaner:
 
     def _call_hf_inference(self, prompt: str) -> str:
         """Call HuggingFace Inference API."""
+        if is_iqs_mode():
+            raise RuntimeError("Hugging Face cleanup is disabled in IQS mode.")
         from huggingface_hub import InferenceClient
 
         client = InferenceClient(token=os.environ.get("HF_TOKEN"))

@@ -69,3 +69,44 @@ skills.view_skill("name")     # read full procedure
 After completing a complex task (5+ steps), create a skill so future sessions can reuse it.
 
 
+
+### Semantic / paraphrase recall (added 2026-04-08)
+
+The recall layer is now hybrid: SQLite FTS5 (fast, exact keyword) + ChromaDB vector search (paraphrase-friendly via `sentence-transformers/all-MiniLM-L6-v2`). The vector index lives at `data/vector_index/` on Google Drive — shared across all machines just like the SQLite DB. Embeddings are written automatically by `save_session` (best-effort, never blocks the save).
+
+**Recall modes:**
+```bash
+# default: FTS5 only — fastest, exact keyword
+conda run -n personal-assistant python "G:/My Drive/PythonCode/ProjectPulse/pulse_memory/run.py" recall "exact phrase"
+
+# semantic only: paraphrase-friendly (slower, loads model on first call)
+conda run -n personal-assistant python "G:/My Drive/PythonCode/ProjectPulse/pulse_memory/run.py" recall "vague paraphrase" --semantic
+
+# hybrid (recommended for vague queries): FTS5 first, semantic fallback if 0 hits
+conda run -n personal-assistant python "G:/My Drive/PythonCode/ProjectPulse/pulse_memory/run.py" recall "the cycling rate-limited download issue" --hybrid
+```
+
+**Vector index management:**
+```bash
+# count + path
+conda run -n personal-assistant python "G:/My Drive/PythonCode/ProjectPulse/pulse_memory/run.py" vector status
+
+# idempotent re-embed of everything in DB
+conda run -n personal-assistant python "G:/My Drive/PythonCode/ProjectPulse/pulse_memory/run.py" vector backfill
+```
+
+**FIRST-TIME SETUP ON A NEW MACHINE (mandatory before semantic recall works):**
+
+The `personal-assistant` conda env on this machine must have `chromadb` and `sentence-transformers` installed. If `recall --semantic` reports "Vector search requires chromadb + sentence-transformers", run the install ONCE per machine.
+
+⚠️ **DO NOT use `conda run -n personal-assistant pip install ...`** — that command hangs indefinitely on Home-PC (observed 25+ min). Always invoke the env's python directly:
+
+| Machine | Install command |
+|---|---|
+| Home-PC (Windows) | `"F:/conda_envs/personal-assistant/python.exe" -m pip install chromadb sentence-transformers` |
+| Work-PC-2 (Windows) | Find the env path with `conda env list`, then `"<env-path>/python.exe" -m pip install chromadb sentence-transformers` |
+| ML-beast / WSL Ubuntu-24.04 | `/home/mbruyns/miniconda3/envs/personal-assistant/bin/python -m pip install chromadb sentence-transformers` |
+
+The first call after install downloads the ~80 MB MiniLM model to `~/.cache/huggingface/`. Cached after that.
+
+**Note:** the shared G: drive vector index already contains embeddings for every workspace's historical sessions (backfilled 2026-04-08). New machines just need the pip packages — no per-machine backfill needed.

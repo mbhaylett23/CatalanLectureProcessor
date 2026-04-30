@@ -11,6 +11,7 @@ from core.config import (
     WHISPER_BEAM_SIZE,
     WHISPER_VAD_PARAMS,
     SUPPORTED_AUDIO_FORMATS,
+    get_model_revision,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,13 @@ class Transcriber:
         self.model_id = model_id
         self._model = None
 
+    def _pinned_snapshot_path(self, model_id: str) -> str:
+        """Resolve a pinned HF snapshot before handing the path to faster-whisper."""
+        from huggingface_hub import snapshot_download
+
+        # faster-whisper 1.2.x resolves Hub downloads internally, so pin first.
+        return snapshot_download(repo_id=model_id, revision=get_model_revision(model_id))
+
     def _resolve_device(self, device: str) -> str:
         if device != "auto":
             return device
@@ -50,16 +58,20 @@ class Transcriber:
         logger.info("Loading GPU model (faster-whisper): %s", model_id)
 
         try:
+            model_path = self._pinned_snapshot_path(model_id)
             self._model = WhisperModel(
-                model_id, device="cuda", compute_type="float16"
+                model_path, device="cuda", compute_type="float16"
             )
+        except KeyError:
+            raise
         except Exception as e:
             logger.warning(
                 "Failed to load %s (%s), falling back to %s",
                 model_id, e, WHISPER_FASTER_FALLBACK,
             )
+            fallback_path = self._pinned_snapshot_path(WHISPER_FASTER_FALLBACK)
             self._model = WhisperModel(
-                WHISPER_FASTER_FALLBACK, device="cuda", compute_type="float16"
+                fallback_path, device="cuda", compute_type="float16"
             )
         logger.info("GPU model loaded successfully")
 
@@ -71,16 +83,20 @@ class Transcriber:
         logger.info("Loading CPU model: %s", model_id)
 
         try:
+            model_path = self._pinned_snapshot_path(model_id)
             self._model = WhisperModel(
-                model_id, device="cpu", compute_type="int8"
+                model_path, device="cpu", compute_type="int8"
             )
+        except KeyError:
+            raise
         except Exception as e:
             logger.warning(
                 "Failed to load %s (%s), falling back to %s",
                 model_id, e, WHISPER_FASTER_FALLBACK,
             )
+            fallback_path = self._pinned_snapshot_path(WHISPER_FASTER_FALLBACK)
             self._model = WhisperModel(
-                WHISPER_FASTER_FALLBACK, device="cpu", compute_type="int8"
+                fallback_path, device="cpu", compute_type="int8"
             )
         logger.info("CPU model loaded successfully")
 

@@ -1,3 +1,5 @@
+> ARCHIVED 2026-04-29: pre-IQS-hardening document. See SECURITY_REMEDIATION_TODO.md and IQS_HOSTING.md for current architecture.
+
 # Deployment Options for Catalan Lecture Processor
 
 Comparison of platforms for running the lecture processor, evaluated for a

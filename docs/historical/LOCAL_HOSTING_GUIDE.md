@@ -1,4 +1,8 @@
-# Local Hosting Guide — Catalan Lecture Processor
+﻿# OBSOLETE - Historical Only
+
+This document predates the IQS security remediation work and is not approved deployment guidance. Use IQS_HOSTING.md and IQS_IT_RUNBOOK.md for current IQS hosting work.
+
+# Local Hosting Guide â€” Catalan Lecture Processor
 
 This guide covers how to run the lecture processor on Michael's Windows machine
 and share it with students via a public URL.
@@ -12,13 +16,13 @@ and share it with students via a public URL.
 | Conda env | `catalan-lecture` at `F:\conda_envs\catalan-lecture` |
 | Python | 3.12 |
 | PyTorch | 2.11 with CUDA 12.8 |
-| GPU | RTX 5090 (32 GB) + RTX 4090 (24 GB) — app uses first available |
+| GPU | RTX 5090 (32 GB) + RTX 4090 (24 GB) â€” app uses first available |
 | ffmpeg | 8.0.1 (installed inside conda env) |
 | All deps | faster-whisper, transformers, gradio, NLLB, etc. |
 
 ---
 
-## Step 1 — Launch the app
+## Step 1 â€” Launch the app
 
 Open **Git Bash**, **Anaconda Prompt**, or any terminal and run:
 
@@ -42,7 +46,7 @@ The first launch downloads ML models (~3-5 GB total). This is a one-time cost:
 | Model | Size | Purpose |
 |-------|------|---------|
 | faster-whisper-large-v3-ca | ~1.5 GB | Catalan speech-to-text |
-| NLLB-200 distilled 600M | ~1.2 GB | Translation (ca → es/en/pt/it) |
+| NLLB-200 distilled 600M | ~1.2 GB | Translation (ca â†’ es/en/pt/it) |
 
 These are cached in `~/.cache/huggingface/` so subsequent starts are fast.
 
@@ -59,7 +63,7 @@ The public URL is what you send to the student.
 
 ---
 
-## Step 2 — Send the link to the student
+## Step 2 â€” Send the link to the student
 
 Copy the `https://xxxxx.gradio.live` URL and send it (email, Teams, etc.).
 
@@ -70,11 +74,11 @@ The student:
 4. Clicks Process and waits (~5-10 min for a 1-hour lecture)
 5. Downloads the results (transcript, translations, summary, slides)
 
-**No setup needed on the student's end — just a browser.**
+**No setup needed on the student's end â€” just a browser.**
 
 ---
 
-## Step 3 — Stop the app
+## Step 3 â€” Stop the app
 
 Press `Ctrl+C` in the terminal, or just close the terminal window.
 The public link stops working immediately.
@@ -119,8 +123,8 @@ conda run -n catalan-lecture pip install -r requirements.txt
 
 ### Share link doesn't work / student can't connect
 
-- Gradio share links expire after **72 hours** — restart the app for a new one
-- Some corporate/university firewalls block `*.gradio.live` — student should try from home WiFi or mobile data
+- Gradio share links expire after **72 hours** â€” restart the app for a new one
+- Some corporate/university firewalls block `*.gradio.live` â€” student should try from home WiFi or mobile data
 - If share links are consistently blocked, consider using `ngrok` or Tailscale instead
 
 ### App crashes during processing
@@ -146,10 +150,10 @@ This checks the server every 60 seconds. If it goes down:
 
 You'll see output like:
 ```
-  [OK]  14:30:00 — server responding
-  [OK]  14:31:00 — server responding
-  [!!]  14:32:00 — no response (fail 1/2)
-  [!!]  14:33:00 — no response (fail 2/2)
+  [OK]  14:30:00 â€” server responding
+  [OK]  14:31:00 â€” server responding
+  [!!]  14:32:00 â€” no response (fail 1/2)
+  [!!]  14:33:00 â€” no response (fail 2/2)
 
   *** ALERT: App is DOWN! Restart with: conda run -n catalan-lecture python run_desktop.py ***
 ```
@@ -162,10 +166,10 @@ It waits for 2 consecutive failures before alerting (avoids false alarms from br
 
 The app can generate AI summaries and slides. It checks for backends in order:
 
-1. **Ollama** (local) — if Ollama is running at localhost:11434
-2. **Gemini API** (cloud) — if `GOOGLE_GENAI_API_KEY` env var is set
-3. **HuggingFace** (cloud) — if `HF_TOKEN` env var is set
-4. **Skip** — summarization is skipped if none available
+1. **Ollama** (local) â€” if Ollama is running at localhost:11434
+2. **Gemini API** (cloud) â€” if `GOOGLE_GENAI_API_KEY` env var is set
+3. **HuggingFace** (cloud) â€” if `HF_TOKEN` env var is set
+4. **Skip** â€” summarization is skipped if none available
 
 To use Gemini (easiest):
 1. Get a free API key at https://ai.google.dev/
@@ -178,7 +182,7 @@ To use Gemini (easiest):
 To install Ollama (fully offline):
 1. Download from https://ollama.ai
 2. Run `ollama pull llama3.1:8b`
-3. Start the app — it auto-detects Ollama
+3. Start the app â€” it auto-detects Ollama
 
 ---
 
@@ -196,3 +200,4 @@ conda run -n catalan-lecture ffmpeg -version
 # Update deps if code changes
 conda run -n catalan-lecture pip install -r requirements.txt
 ```
+

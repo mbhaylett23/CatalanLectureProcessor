@@ -1,13 +1,14 @@
 """Desktop entry point for Catalan Lecture Processor."""
 
+import inspect
 import logging
 import os
 import sys
 from html import escape
 
 import gradio as gr
-from fastapi import Form
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 # Add project root to path so 'core' and 'ui' can be imported
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,16 +28,65 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-from core.pipeline import OUTPUT_DIR  # noqa: E402
 from core.auth import (  # noqa: E402
+    MIN_PASSWORD_LENGTH,
     get_auth_backend_name,
     get_login_message,
+    get_user_storage_id,
     has_auth_backend,
-    is_firebase_auth_enabled,
+    is_self_signup_enabled,
+    record_signup_attempt,
+    reset_signup_attempts,
+    signup_locked_for,
     signup_user,
     verify_user,
 )
+from core.config import MAX_AUDIO_FILE_SIZE_MB  # noqa: E402
+from core.paths import OUTPUT_DIR  # noqa: E402
+from core.security import (  # noqa: E402
+    enforce_secure_cookies,
+    env_flag,
+    resolve_path_within,
+    validate_runtime_security_config,
+)
 from ui.app import create_app  # noqa: E402
+
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self';"
+)
+
+GRADIO_CSS = """
+    .gradio-container { max-width: 960px !important; margin: auto; }
+    #status-box textarea {
+        font-size: 1.1em !important;
+        font-weight: bold !important;
+        background-color: #1a1a2e !important;
+        border: 2px solid #e94560 !important;
+        color: #eee !important;
+    }
+"""
+
+
+def _resolve_server_name() -> str:
+    return os.environ.get("LECTURE_PROCESSOR_BIND", "127.0.0.1").strip() or "127.0.0.1"
+
+
+def _resolve_server_port() -> int:
+    raw_port = os.environ.get("LECTURE_PROCESSOR_PORT", "7860").strip() or "7860"
+    return int(raw_port)
+
+
+def _is_public_share_enabled() -> bool:
+    return env_flag("ENABLE_PUBLIC_SHARE")
 
 
 def _signup_page(message: str = "", is_error: bool = False) -> str:
@@ -119,20 +169,27 @@ def _signup_page(message: str = "", is_error: bool = False) -> str:
       <input id="email" name="email" type="email" autocomplete="email" required>
 
       <label for="password">Password</label>
-      <input id="password" name="password" type="password" minlength="6" autocomplete="new-password" required>
+      <input id="password" name="password" type="password" minlength="{MIN_PASSWORD_LENGTH}" autocomplete="new-password" required>
 
       <button type="submit">Create Account</button>
     </form>
-    <p style="margin-top: 16px;"><a href="/">Back to login</a></p>
+    <p style="margin-top: 16px;"><a href="/welcome">Back to login</a></p>
   </main>
 </body>
 </html>
 """
 
 
-
-def _custom_login_page() -> str:
+def _custom_login_page(signup_enabled: bool = True) -> str:
     """Custom login page with a visible signup link."""
+    signup_html = ""
+    if signup_enabled:
+        signup_html = """
+    <div class="signup-link">
+      <p>Need an account? <a href="/signup">Create one</a></p>
+    </div>
+"""
+
     return """
 <!doctype html>
 <html lang="en">
@@ -218,19 +275,17 @@ def _custom_login_page() -> str:
       <input type="password" id="password" name="password" required>
       <button type="submit">Login</button>
     </form>
-    <div class="signup-link">
-      <p>Need an account? <a href="/signup">Create one</a></p>
-    </div>
+__SIGNUP_LINK__
   </div>
   <script>
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.target;
       const data = new URLSearchParams(new FormData(form));
-      const resp = await fetch('/login', {method: 'POST', body: data,
+      const resp = await fetch('/app/login', {method: 'POST', body: data,
                                           headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
       if (resp.ok) {
-        window.location.href = '/';
+        window.location.href = '/app';
       } else {
         const errDiv = document.getElementById('error-msg');
         errDiv.textContent = 'Invalid email or password.';
@@ -240,251 +295,255 @@ def _custom_login_page() -> str:
   </script>
 </body>
 </html>
-"""
+""".replace("__SIGNUP_LINK__", signup_html)
 
 
-def _register_login_and_signup_routes(server_app):
-    """Register custom /welcome login page and redirect / for unauthenticated users."""
-    from starlette.routing import Route
-    from starlette.responses import RedirectResponse, Response as StarletteResponse
+def _register_root_route(server_app: FastAPI, use_welcome: bool):
+    @server_app.get("/", include_in_schema=False)
+    async def root_redirect():
+        return RedirectResponse("/welcome" if use_welcome else "/app")
 
+
+def _register_welcome_route(server_app: FastAPI, signup_enabled: bool):
     @server_app.get("/welcome", response_class=HTMLResponse)
     async def custom_login():
-        return HTMLResponse(_custom_login_page())
-
-    # Serve a JS file that adds a signup button to Gradio's login page
-    @server_app.get("/signup-btn.js")
-    async def signup_btn_js():
-        from starlette.responses import Response
-        return Response(content="""
-(function addSignupButton(){
-    var attempts = 0;
-
-    // Recursive querySelector that pierces shadow DOM
-    function deepQuery(root, selector){
-        var el = root.querySelector ? root.querySelector(selector) : null;
-        if(el) return el;
-        var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-        for(var i = 0; i < all.length; i++){
-            if(all[i].shadowRoot){
-                var found = deepQuery(all[i].shadowRoot, selector);
-                if(found) return found;
-            }
-        }
-        return null;
-    }
-
-    function tryInject(){
-        attempts++;
-        if(attempts > 150) { console.log('signup-btn: gave up after 30s'); return; }
-
-        // Find password input anywhere (including shadow DOM)
-        var pw = deepQuery(document, 'input[type=password]');
-        if(!pw){ setTimeout(tryInject, 200); return; }
-        if(pw.parentNode.querySelector && pw.parentNode.parentNode.querySelector('#signup-btn')) return;
-
-        // Find the Login button — search up from the password input
-        var container = pw.closest('form');
-        if(!container){
-            // Walk up looking for a parent that contains a button
-            var node = pw.parentNode;
-            for(var i = 0; i < 10 && node; i++){
-                if(node.querySelector && node.querySelector('button')){ container = node; break; }
-                node = node.parentNode;
-            }
-        }
-        if(!container){ setTimeout(tryInject, 200); return; }
-
-        var btn = container.querySelector('button');
-        if(!btn){ setTimeout(tryInject, 200); return; }
-
-        // Don't add twice
-        if(container.querySelector('#signup-btn')) return;
-
-        var a = document.createElement('a');
-        a.id = 'signup-btn';
-        a.href = '/signup';
-        a.textContent = 'Create Account';
-        a.style.cssText = 'display:block;text-align:center;margin-top:12px;padding:12px;background:#4f46e5;color:white;border-radius:8px;text-decoration:none;font-weight:600;font-size:15px;';
-        btn.parentNode.insertBefore(a, btn.nextSibling);
-        console.log('signup-btn: added after', attempts, 'attempts');
-    }
-    setTimeout(tryInject, 300);
-})();
-""", media_type="application/javascript")
-
-    # Wrap the entire ASGI app to inject the script tag into / responses
-    import functools
-
-    _orig_asgi = server_app.build_middleware_stack
-    _ghost_loader = b"""<style>
-html, body { background: #0b0f19 !important; }
-#ghost-loader{position:fixed;top:0;left:0;width:100%;height:100%;background:#0b0f19;z-index:9999;display:flex;justify-content:center;align-items:center;}
-#ghost-loader .card{width:min(400px,90%);background:#1a1e2e;border-radius:18px;padding:32px;animation:pulse 1.5s ease-in-out infinite;}
-#ghost-loader .line{height:14px;background:#2a2e3e;border-radius:7px;margin-bottom:16px;}
-#ghost-loader .line.short{width:60%;}
-#ghost-loader .line.medium{width:80%;}
-#ghost-loader .input-ghost{height:44px;background:#2a2e3e;border-radius:10px;margin-bottom:14px;}
-#ghost-loader .btn-ghost{height:48px;background:#3a3080;border-radius:10px;margin-top:8px;}
-@keyframes pulse{0%,100%{opacity:0.6;}50%{opacity:1;}}
-</style>
-<div id="ghost-loader">
-  <div class="card">
-    <div class="line short"></div>
-    <div class="line medium" style="margin-bottom:24px;height:10px;"></div>
-    <div class="line short" style="height:10px;width:40%;"></div>
-    <div class="input-ghost"></div>
-    <div class="line short" style="height:10px;width:40%;"></div>
-    <div class="input-ghost"></div>
-    <div class="btn-ghost"></div>
-  </div>
-</div>
-<script>
-(function hideGhost(){
-    function deepFind(root, sel){
-        var el = root.querySelector ? root.querySelector(sel) : null;
-        if(el) return el;
-        var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
-        for(var i = 0; i < all.length; i++){
-            if(all[i].shadowRoot){
-                var f = deepFind(all[i].shadowRoot, sel);
-                if(f) return f;
-            }
-        }
-        return null;
-    }
-    var attempts = 0;
-    function check(){
-        attempts++;
-        if(attempts > 100){ var g=document.getElementById('ghost-loader'); if(g)g.remove(); return; }
-        if(deepFind(document, 'input[type=password]') || deepFind(document, '.gradio-container')){
-            var g = document.getElementById('ghost-loader');
-            if(g) g.remove();
-        } else {
-            setTimeout(check, 100);
-        }
-    }
-    setTimeout(check, 300);
-})();
-</script>"""
-    _script_tag = b'<script src="/signup-btn.js"></script>' + _ghost_loader + b'</body>'
-
-    @functools.wraps(_orig_asgi)
-    def _patched_build():
-        stack = _orig_asgi()
-
-        async def _wrapper(scope, receive, send):
-            if scope["type"] == "http" and scope["path"] == "/":
-                collected = []
-                status_code = [200]
-                headers_list = [[]]
-
-                async def _capture_send(message):
-                    if message["type"] == "http.response.start":
-                        status_code[0] = message["status"]
-                        headers_list[0] = list(message.get("headers", []))
-                    elif message["type"] == "http.response.body":
-                        body = message.get("body", b"")
-                        ct = dict(headers_list[0]).get(b"content-type", b"")
-                        if b"text/html" in ct and b"</body>" in body:
-                            body = body.replace(b"</body>", _script_tag)
-                            # Update content-length
-                            new_headers = [
-                                (k, v) for k, v in headers_list[0]
-                                if k != b"content-length"
-                            ]
-                            new_headers.append((b"content-length", str(len(body)).encode()))
-                            await send({"type": "http.response.start", "status": status_code[0], "headers": new_headers})
-                            await send({"type": "http.response.body", "body": body})
-                            return
-                        # Non-HTML, pass through
-                        await send({"type": "http.response.start", "status": status_code[0], "headers": headers_list[0]})
-                        await send(message)
-
-                await stack(scope, receive, _capture_send)
-            else:
-                await stack(scope, receive, send)
-
-        return _wrapper
-
-    server_app.build_middleware_stack = _patched_build
-    # Force rebuild
-    server_app.middleware_stack = server_app.build_middleware_stack()
+        return HTMLResponse(_custom_login_page(signup_enabled=signup_enabled))
 
 
-def _register_signup_routes(server_app):
+def _signup_client_ip(request: Request) -> str:
+    # IQS reverse proxy must preserve X-Forwarded-For; the leftmost value is
+    # the original client IP by standard proxy convention.
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    if forwarded_for.strip():
+        return forwarded_for.split(",", 1)[0].strip() or "unknown"
+    client = getattr(request, "client", None)
+    return getattr(client, "host", None) or "unknown"
+
+
+def _signup_rate_limit_page(seconds_remaining: int) -> str:
+    minutes = max(1, (seconds_remaining + 59) // 60)
+    return _signup_page(
+        f"Too many signup attempts; try again in {minutes} minutes.",
+        is_error=True,
+    )
+
+
+def _register_signup_routes(server_app: FastAPI):
     @server_app.get("/signup", response_class=HTMLResponse)
     async def signup_form():
         return HTMLResponse(_signup_page())
 
     @server_app.post("/signup", response_class=HTMLResponse)
     async def signup_submit(
+        request: Request,
         email: str = Form(...),
         password: str = Form(...),
         display_name: str = Form(""),
     ):
+        client_ip = _signup_client_ip(request)
+        locked, seconds_remaining = signup_locked_for(client_ip)
+        if locked:
+            return HTMLResponse(
+                _signup_rate_limit_page(seconds_remaining),
+                status_code=429,
+                headers={"Retry-After": str(seconds_remaining)},
+            )
+
+        record_signup_attempt(client_ip)
         try:
             signup_user(email.strip(), password, display_name.strip())
-            # Auto-redirect to login page after successful signup
-            return HTMLResponse(
-                "<html><body><script>window.location.href='/welcome';</script></body></html>"
-            )
+            reset_signup_attempts(client_ip)
+            return RedirectResponse("/welcome", status_code=303)
         except Exception as exc:
             return HTMLResponse(_signup_page(str(exc), is_error=True), status_code=400)
 
 
-if __name__ == "__main__":
-    app = create_app(mode="auto")
+def _gradio_authenticated_username(request: Request, blocks) -> str | None:
+    gradio_app = getattr(blocks, "server_app", None) or getattr(blocks, "app", None)
+    tokens = getattr(gradio_app, "tokens", {}) or {}
+    cookie_id = getattr(gradio_app, "cookie_id", "")
 
-    auth_fn = verify_user if has_auth_backend() else None
+    cookie_names = []
+    if cookie_id:
+        cookie_names.extend(
+            [
+                f"access-token-{cookie_id}",
+                f"access-token-unsecure-{cookie_id}",
+            ]
+        )
+    cookie_names.extend(["access-token", "access-token-unsecure"])
+
+    for cookie_name in cookie_names:
+        token = request.cookies.get(cookie_name)
+        username = tokens.get(token)
+        if isinstance(username, str) and username:
+            return username
+    return None
+
+
+def _register_owner_download_route(server_app: FastAPI, blocks):
+    @server_app.get("/downloads/{folder_id}/{filename:path}")
+    async def owner_checked_download(folder_id: str, filename: str, request: Request):
+        username = _gradio_authenticated_username(request, blocks)
+        if not username:
+            raise HTTPException(status_code=403, detail="Not authenticated.")
+
+        storage_user = get_user_storage_id(username)
+        try:
+            file_path = resolve_path_within(OUTPUT_DIR, storage_user, folder_id, filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail="Invalid download path.") from exc
+
+        if not os.path.isfile(file_path):
+            raise HTTPException(status_code=404, detail="Download not found.")
+        return FileResponse(file_path)
+
+
+def _register_security_middleware(server_app: FastAPI, server_name: str):
+    @server_app.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.setdefault("Pragma", "no-cache")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=()",
+        )
+        response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        enforce_secure_cookies(response, server_name=server_name)
+        return response
+
+
+def _mount_gradio_app(
+    server_app: FastAPI,
+    blocks,
+    *,
+    auth_fn,
+    auth_message: str | None,
+    server_name: str,
+    server_port: int,
+):
+    theme = gr.themes.Soft()
+    mount_kwargs = {
+        "path": "/app",
+        "auth": auth_fn,
+        "auth_message": auth_message,
+        "server_name": server_name,
+        "server_port": server_port,
+        "max_file_size": f"{MAX_AUDIO_FILE_SIZE_MB}mb",
+        "theme": theme,
+        "css": GRADIO_CSS,
+    }
+
+    parameters = inspect.signature(gr.mount_gradio_app).parameters
+    accepts_kwargs = any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+    if not accepts_kwargs:
+        for optional_name in ("server_name", "server_port", "theme", "css"):
+            if optional_name not in parameters:
+                if optional_name == "theme":
+                    setattr(blocks, "theme", theme)
+                if optional_name == "css":
+                    setattr(blocks, "css", GRADIO_CSS)
+                mount_kwargs.pop(optional_name, None)
+
+    return gr.mount_gradio_app(server_app, blocks, **mount_kwargs)
+
+
+def create_server_app(
+    blocks,
+    *,
+    auth_fn,
+    auth_message: str | None,
+    server_name: str,
+    server_port: int,
+    enable_self_signup: bool,
+) -> FastAPI:
+    server_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    _register_security_middleware(server_app, server_name=server_name)
+    _register_root_route(server_app, use_welcome=enable_self_signup)
+    _register_welcome_route(server_app, signup_enabled=enable_self_signup)
+    if enable_self_signup:
+        _register_signup_routes(server_app)
+    _register_owner_download_route(server_app, blocks)
+
+    return _mount_gradio_app(
+        server_app,
+        blocks,
+        auth_fn=auth_fn,
+        auth_message=auth_message,
+        server_name=server_name,
+        server_port=server_port,
+    )
+
+
+def _remove_stale_share_url_file():
+    url_file = os.path.join(os.path.dirname(__file__), "share_url.txt")
+    if os.path.isfile(url_file):
+        os.remove(url_file)
+
+
+def launch_desktop():
+    blocks = create_app(mode="auto")
+    auth_enabled = has_auth_backend()
+    public_share = _is_public_share_enabled()
+    server_name = _resolve_server_name()
+    server_port = _resolve_server_port()
+
+    validate_runtime_security_config(
+        auth_enabled=auth_enabled,
+        server_name=server_name,
+        public_share=public_share,
+    )
+
+    auth_fn = verify_user if auth_enabled else None
     if auth_fn:
         logging.info("Authentication enabled (%s backend)", get_auth_backend_name())
     else:
-        logging.warning("No auth backend found; running without login")
+        logging.warning("Authentication disabled by ALLOW_INSECURE_NO_AUTH=1")
+    if public_share:
+        logging.warning(
+            "ENABLE_PUBLIC_SHARE=1 is ignored by the FastAPI-mounted runtime; "
+            "use the approved reverse proxy path instead."
+        )
 
-    server_app, _, _ = app.launch(
-        server_name="127.0.0.1",
-        server_port=7860,
-        share=True,
-        inbrowser=False,
-        auth=auth_fn,
+    blocks.queue(max_size=10, default_concurrency_limit=1)
+    server_app = create_server_app(
+        blocks,
+        auth_fn=auth_fn,
         auth_message=get_login_message(),
-        prevent_thread_lock=True,
-        allowed_paths=[OUTPUT_DIR],
-        theme=gr.themes.Soft(),
-        css="""
-            .gradio-container { max-width: 960px !important; margin: auto; }
-            #status-box textarea {
-                font-size: 1.1em !important;
-                font-weight: bold !important;
-                background-color: #1a1a2e !important;
-                border: 2px solid #e94560 !important;
-                color: #eee !important;
-            }
-        """,
+        server_name=server_name,
+        server_port=server_port,
+        enable_self_signup=is_self_signup_enabled(),
     )
 
-    if is_firebase_auth_enabled():
-        _register_signup_routes(server_app)
-        _register_login_and_signup_routes(server_app)
-
-    # Write share URL to file for easy retrieval
-    share_url = app.share_url
-    if share_url:
-        url_file = os.path.join(os.path.dirname(__file__), "share_url.txt")
-        with open(url_file, "w") as f:
-            f.write(share_url)
-        logging.info("Public URL: %s", share_url)
-        logging.info("Student login: %s/welcome", share_url)
-        print(f"\n{'='*50}")
-        print(f"PUBLIC URL: {share_url}")
-        print(f"STUDENT LOGIN: {share_url}/welcome")
-        print(f"{'='*50}\n", flush=True)
+    _remove_stale_share_url_file()
 
     import webbrowser
-    if is_firebase_auth_enabled():
-        webbrowser.open("http://127.0.0.1:7860/welcome")
-    else:
-        webbrowser.open("http://127.0.0.1:7860")
 
-    app.block_thread()
+    browser_host = "127.0.0.1" if server_name == "0.0.0.0" else server_name
+    browser_base_url = f"http://{browser_host}:{server_port}"
+    if is_self_signup_enabled():
+        webbrowser.open(f"{browser_base_url}/welcome")
+    else:
+        webbrowser.open(f"{browser_base_url}/app")
+
+    import uvicorn
+
+    uvicorn.run(server_app, host=server_name, port=server_port)
+
+
+if __name__ == "__main__":
+    launch_desktop()

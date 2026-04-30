@@ -1,3 +1,5 @@
+> ARCHIVED 2026-04-29: pre-IQS-hardening document. See SECURITY_REMEDIATION_TODO.md and IQS_HOSTING.md for current architecture.
+
 # Codex Handoff — Two Tasks Remaining
 
 ## Task 1: Replace NLLB translation with Gemini API

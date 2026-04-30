@@ -6,30 +6,25 @@ import gradio as gr
 
 from core.config import TARGET_LANGUAGES
 from core.auth import get_user_storage_id
-from core.pipeline import LectureProcessor, OUTPUT_DIR
+from core.history import (
+    get_user_history,
+    list_history_files,
+    resolve_history_selection,
+)
+from core.jobs import user_job_lock
+from core.paths import OUTPUT_DIR
+from core.pipeline import LectureProcessor
+from core.security import is_iqs_mode, require_storage_user, resolve_path_within
 
 
 def _get_user_history(username: str) -> list[list]:
     """List a user's past processing jobs for the history table."""
-    user_dir = os.path.join(OUTPUT_DIR, username) if username else OUTPUT_DIR
-    if not os.path.isdir(user_dir):
-        return []
+    return get_user_history(username)
 
-    rows = []
-    for folder in sorted(os.listdir(user_dir), reverse=True):
-        folder_path = os.path.join(user_dir, folder)
-        if not os.path.isdir(folder_path):
-            continue
-        # Parse date and name from folder: YYYY-MM-DD_audio_name
-        parts = folder.split("_", 1)
-        date = parts[0] if parts else folder
-        name = parts[1].replace("_", " ") if len(parts) > 1 else folder
-        # List available files
-        files = [f for f in os.listdir(folder_path) if not f.startswith(".") and f != "desktop.ini"]
-        has_zip = any(f.endswith(".zip") for f in files)
-        file_summary = f"{len(files)} files" + (" (ZIP available)" if has_zip else "")
-        rows.append([date, name, file_summary, folder])
-    return rows
+
+def _resolve_history_selection(username: str, row_idx: int) -> tuple[list, str]:
+    """Resolve a history row using server-side state only."""
+    return resolve_history_selection(username, row_idx)
 
 
 def create_app(mode: str = "auto") -> gr.Blocks:
@@ -51,6 +46,7 @@ def create_app(mode: str = "auto") -> gr.Blocks:
         device = "cpu"
 
     llm_backend = "auto"
+    iqs_mode_enabled = is_iqs_mode()
 
     # Lazy-init processor on first use to avoid slow startup
     _processor = {}
@@ -89,12 +85,16 @@ def create_app(mode: str = "auto") -> gr.Blocks:
                         value=["Spanish", "English"],
                         label="Translate to:",
                     )
-                    gemini_api_key = gr.Textbox(
-                        label="Optional Gemini API key",
-                        type="password",
-                        placeholder="Used for this run only. Falls back to NLLB if blank or unavailable.",
-                        visible=False,
-                    )
+                    if iqs_mode_enabled:
+                        gemini_api_key = gr.State("")
+                    else:
+                        gemini_api_key = gr.Textbox(
+                            label="Optional Gemini API key",
+                            type="password",
+                            placeholder="Used for this run only. Falls back to NLLB if blank or unavailable.",
+                            elem_id="gemini-api-key",
+                            visible=True,
+                        )
                     process_btn = gr.Button(
                         "Process Lecture", variant="primary", size="lg"
                     )
@@ -209,6 +209,10 @@ def create_app(mode: str = "auto") -> gr.Blocks:
                 raise gr.Error("Please select at least one target language.")
 
             username = _get_username(request)
+            try:
+                username = require_storage_user(username)
+            except PermissionError as exc:
+                raise gr.Error(str(exc))
             processor = get_processor()
 
             # Check if this audio was already processed today
@@ -216,7 +220,7 @@ def create_app(mode: str = "auto") -> gr.Blocks:
             safe_name = re.sub(r"[^\w\-]", "_", audio_base).strip("_")
             from datetime import datetime
             folder_name = f"{datetime.now().strftime('%Y-%m-%d')}_{safe_name}"
-            user_dir = os.path.join(OUTPUT_DIR, username) if username else OUTPUT_DIR
+            user_dir = resolve_path_within(OUTPUT_DIR, username)
             existing = os.path.join(user_dir, folder_name)
             if os.path.isdir(existing):
                 gr.Warning("This audio was already processed today. Reprocessing will overwrite the previous results.")
@@ -246,14 +250,24 @@ def create_app(mode: str = "auto") -> gr.Blocks:
                     files_list,
                 )
 
-            # Iterate over pipeline generator - each yield updates the UI
-            for status, results in processor.process(
-                audio_path=audio,
-                target_languages=languages,
-                username=username,
-                gemini_api_key=gemini_key,
-            ):
-                yield build_output(status, results)
+            try:
+                job_lock = user_job_lock(username)
+                job_lock.__enter__()
+            except RuntimeError as exc:
+                raise gr.Error(str(exc))
+
+            try:
+                gemini_key = "" if iqs_mode_enabled else gemini_key
+                # Iterate over pipeline generator - each yield updates the UI
+                for status, results in processor.process(
+                    audio_path=audio,
+                    target_languages=languages,
+                    username=username,
+                    gemini_api_key=gemini_key,
+                ):
+                    yield build_output(status, results)
+            finally:
+                job_lock.__exit__(None, None, None)
 
         all_outputs = [
             status_text,
@@ -281,46 +295,9 @@ def create_app(mode: str = "auto") -> gr.Blocks:
         def select_lecture(evt: gr.SelectData, table_data, request: gr.Request):
             """When user clicks a row, load files for download."""
             try:
-                if table_data is None:
-                    return "", None
-
-                # Gradio 6 passes table_data as dict with "headers" and "data"
-                if isinstance(table_data, dict):
-                    rows = table_data.get("data", [])
-                elif hasattr(table_data, 'values'):
-                    # pandas DataFrame
-                    rows = table_data.values.tolist()
-                else:
-                    rows = list(table_data)
-
-                if not rows:
-                    return "", None
-
-                # evt.index is [row, col] in Gradio 6
                 row_idx = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
-                row = rows[row_idx]
-
-                import logging
-                logging.info("select_lecture debug: evt.index=%s, type(table_data)=%s, type(row)=%s, row=%s",
-                             evt.index, type(table_data).__name__, type(row).__name__, row)
-
-                # row might be a dict or a list
-                if isinstance(row, dict):
-                    folder_id = row.get("folder_id", "")
-                else:
-                    folder_id = row[3] if len(row) > 3 else str(row[-1])
                 username = _get_username(request)
-                user_dir = os.path.join(OUTPUT_DIR, username) if username else OUTPUT_DIR
-                folder_path = os.path.join(user_dir, folder_id)
-
-                if not os.path.isdir(folder_path):
-                    return f"Folder not found: {folder_id}", None
-
-                files = []
-                for f in sorted(os.listdir(folder_path)):
-                    if f.startswith(".") or f == "desktop.ini":
-                        continue
-                    files.append(os.path.join(folder_path, f))
+                row, files = list_history_files(username, row_idx)
 
                 label = f"{row[0]} — {row[1]}"
                 return label, files if files else None

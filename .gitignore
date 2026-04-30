@@ -20,6 +20,9 @@ venv/
 *.pptx
 output/
 outputs/
+share_url.txt
+watchdog.log
+*.log
 
 # Keep requirements files
 !requirements*.txt
@@ -39,6 +42,11 @@ auth/
 
 # Environment / secrets
 .env
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
 
 # Large binary files
 *.mp4
