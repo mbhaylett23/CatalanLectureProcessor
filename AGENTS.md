@@ -30,7 +30,7 @@ Append below the marker line (`<!-- New ideas go below this line -->`), newest f
 
 ## Conversation Memory (pulse_memory)
 
-pulse_memory provides persistent memory across Codex sessions.
+pulse_memory provides persistent memory across LLM agent sessions.
 Shared DB: all workspaces write to the same SQLite DB with daily auto-backups.
 
 ### At the START of each conversation (MANDATORY)
